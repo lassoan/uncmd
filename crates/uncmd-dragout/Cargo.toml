@@ -1,0 +1,17 @@
+[package]
+name = "uncmd-dragout"
+description = "Start a native drag of files out of a window (Windows, macOS, Linux/X11)"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+raw-window-handle.workspace = true
+
+# Windows / macOS: native drag via the `drag` crate (MIT OR Apache-2.0).
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+drag = "2.1"
+
+# Linux: `drag` needs a GTK window, so we speak XDND ourselves (x11rb: MIT OR Apache-2.0).
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"

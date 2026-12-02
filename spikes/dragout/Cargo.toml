@@ -1,0 +1,11 @@
+[package]
+name = "dragout"
+description = "Spike: drag files out of an egui window into the OS file manager"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+eframe.workspace = true
+egui_extras.workspace = true
+uncmd-dragout.workspace = true

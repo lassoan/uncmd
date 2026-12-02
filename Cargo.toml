@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/uncmd-core", "crates/uncmd-dragout", "crates/uncmd-app", "spikes/dragout", "spikes/xdnd-target"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+eframe = "0.37"
+egui_extras = "0.37"
+raw-window-handle = "0.6"
+uncmd-core = { path = "crates/uncmd-core" }
+uncmd-dragout = { path = "crates/uncmd-dragout" }
+
+[profile.release]
+lto = "thin"
+strip = true

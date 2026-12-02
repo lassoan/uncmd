@@ -1,0 +1,40 @@
+[package]
+name = "uncmd-core"
+description = "UI-independent core of uncmd: directory listing, sorting, file operation jobs"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+encoding_rs = "0.8"  # (Apache-2.0 OR MIT) AND BSD-3-Clause: text encodings for the viewer
+flate2 = "1.1.11"
+# MIT/Apache: thumbnails of raster images (pure Rust decoders)
+oem_cp = "2"  # MIT: DOS code pages (437, 850…) for the viewer
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm", "qoi"] }
+regex = "1.13.2"
+russh = "0.65.4"
+russh-sftp = "4.0.0"
+suppaftp = "13.0.0"
+tar = "0.4.46"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "time"] }
+trash = "5"   # MIT: move to recycle bin / trash on Windows, macOS, Linux
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+libunftp = "0.25.1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "macros", "sync", "fs", "io-util"] }
+unftp-sbe-fs = "0.4.1"
+
+[target.'cfg(windows)'.dependencies]
+# MIT/Apache: console output, volume info, shell thumbnails
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"   # MIT/Apache: statvfs (free space)
