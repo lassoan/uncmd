@@ -1,7 +1,6 @@
 //! File icons: the system's icons on Windows, simple drawn icons elsewhere.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use uncmd_core::listing::Entry;
@@ -31,13 +30,16 @@ impl IconCache {
         // Hidden and system items are drawn faded, like in Explorer;
         // system items also get a small orange badge.
         let faded = entry.hidden || entry.system;
-        let mut drawn = false;
         #[cfg(windows)]
-        if let Some(tex) = self.system_icon(ui.ctx(), entry, local) {
+        let drawn = if let Some(tex) = self.system_icon(ui.ctx(), entry, local) {
             let tint = if faded { Color32::from_white_alpha(110) } else { Color32::WHITE };
             egui::Image::new((tex.id(), rect.size())).tint(tint).paint_at(ui, rect);
-            drawn = true;
-        }
+            true
+        } else {
+            false
+        };
+        #[cfg(not(windows))]
+        let drawn = false;
         if !drawn {
             let _ = local;
             draw_builtin(ui, rect, entry);
@@ -135,7 +137,7 @@ impl IconCache {
         if self.textures.len() > 4000 {
             self.textures.clear(); // bound memory when browsing many executables
         }
-        let probe: &Path = if per_file { &entry.path } else { Path::new(if entry.is_dir { "folder" } else { key.as_str() }) };
+        let probe: &std::path::Path = if per_file { &entry.path } else { std::path::Path::new(if entry.is_dir { "folder" } else { key.as_str() }) };
         let tex = crate::winshell::file_icon(probe, entry.is_dir, !per_file).map(|img| {
             let image = egui::ColorImage::from_rgba_unmultiplied([img.width, img.height], &img.rgba);
             ctx.load_texture(format!("icon:{key}"), image, egui::TextureOptions::LINEAR)

@@ -83,6 +83,7 @@ fn oem(cp: u16) -> Codec {
 }
 
 /// The Windows code page `cp` (as from GetACP), if known.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn windows_code_page(cp: u32) -> Option<Codec> {
     use encoding_rs::*;
     Some(Codec::Web(match cp {
