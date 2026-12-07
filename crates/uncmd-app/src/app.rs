@@ -3134,12 +3134,15 @@ mod tests {
             eprintln!("skipped: could not create a shortcut");
             return;
         }
-        assert_eq!(crate::winshell::shortcut_target(&lnk), Some(d.join("sub")));
+        // (Compared canonically: TEMP may be an 8.3 short path, like RUNNER~1.)
+        let same = |a: &std::path::Path, b: &std::path::Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
+        let target = crate::winshell::shortcut_target(&lnk).expect("the shortcut's target");
+        assert!(same(&target, &d.join("sub")), "{target:?}");
         let mut a = app(&d);
         a.refresh_all();
         let i = a.panels[0].rows.iter().position(|r| r.entry.name == "to sub.lnk").unwrap();
         assert!(matches!(a.panels[0].open_row(i, a.vis, false), Opened::Nothing));
-        assert!(matches!(&a.panels[0].loc, Location::Local(p) if *p == d.join("sub")));
+        assert!(matches!(&a.panels[0].loc, Location::Local(p) if same(p, &d.join("sub"))));
         // A shortcut to a file is still opened as a file (by the system).
         assert_eq!(crate::winshell::shortcut_target(&d.join("alpha.txt")), None);
     }
@@ -4021,11 +4024,16 @@ mod tests {
         assert_eq!(a.folder_on_drive(1, cur), Some(d.join("sub")));
         a.panels[1].navigate(&roots[cur].1, Visibility::default(), None);
         assert_eq!(a.folder_on_drive(1, cur), Some(roots[cur].1.clone()));
-        // Typing the first letter of an entry picks it.
-        a.panels[0].open_drive_menu(&roots);
-        let letter = roots[cur].0.chars().next().unwrap().to_lowercase().to_string();
-        assert_eq!(frame(&mut a, vec![egui::Event::Text(letter)]), Some(roots[cur].1.clone()));
-        assert!(a.panels[0].drive_menu.is_none());
+        // Typing the first letter of an entry picks it (the first entry
+        // with that letter; "/" on Linux and macOS can't be typed).
+        let typable = roots.iter().position(|(l, _)| l.chars().next().is_some_and(char::is_alphanumeric));
+        if let Some(k) = typable {
+            let letter = roots[k].0.chars().next().unwrap().to_lowercase().to_string();
+            let first = roots.iter().position(|(l, _)| l.to_lowercase().starts_with(&letter)).unwrap();
+            a.panels[0].open_drive_menu(&roots);
+            assert_eq!(frame(&mut a, vec![egui::Event::Text(letter)]), Some(roots[first].1.clone()));
+            assert!(a.panels[0].drive_menu.is_none());
+        }
 
         feed(&mut a, vec![Input::Key(Key::F2, Modifiers::ALT)]);
         assert_eq!(a.active, 1, "Alt+F2 = right panel");
