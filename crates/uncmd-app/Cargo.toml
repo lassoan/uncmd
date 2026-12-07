@@ -15,6 +15,7 @@ egui_extras.workspace = true
 uncmd-core.workspace = true
 uncmd-dragout.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }  # MIT/Apache: local time formatting
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }  # MIT: system file dialogs (Settings "…" buttons)
 
 [build-dependencies]
 winresource = "0.1"   # MIT: embeds the icon into uncmd.exe (taskbar, Explorer)

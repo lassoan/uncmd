@@ -219,14 +219,15 @@ pub const MAX_COMMANDS: usize = 50;
 const MAX_CONNECTIONS: usize = 20;
 
 impl Settings {
-    /// Portable use: `settings.conf` next to the program, if there is one.
-    /// Otherwise `<config dir>/uncmd/settings.conf`. (Decided at start, and
+    /// The file named by UNCMD_CONFIG, if set. Portable use: `settings.conf`
+    /// next to the program, if there is one. Otherwise `<config dir>/uncmd/settings.conf`. (Decided at start, and
     /// changed by `make_portable`.)
     pub fn default_path() -> Option<PathBuf> {
         let mut path = SETTINGS_PATH.lock().unwrap_or_else(|e| e.into_inner());
         path.get_or_insert_with(|| {
-            Self::portable_path()
-                .filter(|p| p.is_file())
+            // UNCMD_CONFIG: a settings file of its own (tests, demos).
+            let env = std::env::var_os("UNCMD_CONFIG").filter(|v| !v.is_empty()).map(PathBuf::from);
+            env.or_else(|| Self::portable_path().filter(|p| p.is_file()))
                 .or_else(|| crate::system::config_dir().map(|d| d.join("uncmd").join("settings.conf")))
         })
         .clone()

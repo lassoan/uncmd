@@ -185,6 +185,8 @@ pub struct UncmdApp {
     favorites_sel: usize,
     /// Settings: the toolbar button being edited.
     button_sel: usize,
+    /// The page shown in Settings.
+    settings_page: usize,
     active: usize,
     vis: Visibility,
     roots: Vec<(String, PathBuf)>,
@@ -289,6 +291,7 @@ impl UncmdApp {
             find_names: String::new(),
             favorites_sel: 0,
             button_sel: 0,
+            settings_page: 0,
             active: settings.active.min(1),
             vis,
             roots: roots(),
@@ -982,6 +985,8 @@ impl UncmdApp {
         let (buttons, button_sel) = (&mut self.settings.buttons, &mut self.button_sel);
         let quick_filter = &mut self.settings.quick_filter;
         let mut make_portable = false;
+        let mut go_to_settings_file = false;
+        let page = &mut self.settings_page;
         // Clicking a favorite jumps to it right away.
         let mut jump = false;
         // Enter/Esc were used inside the dialog (e.g. finishing a rename).
@@ -997,6 +1002,7 @@ impl UncmdApp {
             Dialog::Options => "Settings".to_owned(),
         };
         let is_message = matches!(dialog, Dialog::Message { .. } | Dialog::Options | Dialog::Help { .. });
+        let is_options = matches!(dialog, Dialog::Options);
         let mut result: Option<bool> = None;
         // The larger dialogs are separate windows; short prompts stay inside.
         let window_name = dialog.window_name();
@@ -1050,98 +1056,195 @@ impl UncmdApp {
                     }
                     Dialog::Help { focus } => help_ui(ui, fav_filter, std::mem::take(focus)),
                     Dialog::Options => {
-                        ui.strong("Display");
-                        ui.horizontal(|ui| {
-                            ui.label("Colors:");
-                            mn::radio(ui, theme, ColorTheme::Dark, "Dark &gray");
-                            mn::radio(ui, theme, ColorTheme::DarkBlue, "Dark bl&ue");
-                            mn::radio(ui, theme, ColorTheme::ClassicBlue, "Classic blue");
+                        // Ctrl+Tab / Ctrl+Shift+Tab (or Ctrl+PgDn / PgUp): next / previous page.
+                        let (next, prev) = ui.input_mut(|i| {
+                            // (Ctrl+Shift+Tab first: the Ctrl+Tab check also matches it.)
+                            let prev = i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Tab)
+                                || i.consume_key(egui::Modifiers::CTRL, Key::PageUp);
+                            let next = i.consume_key(egui::Modifiers::CTRL, Key::Tab)
+                                || i.consume_key(egui::Modifiers::CTRL, Key::PageDown);
+                            (next, prev)
                         });
-                        mn::checkbox(ui, show_icons, "Show file &icons");
-                        ui.horizontal(|ui| {
-                            ui.label("Thumbnail size:");
-                            for &n in THUMBNAIL_SIZES {
-                                ui.selectable_value(thumb_size, n, n.to_string());
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            let system = if cfg!(windows) {
-                                "Windows thumbnail handlers (as in Explorer)"
-                            } else if cfg!(target_os = "macos") {
-                                "QuickLook / ffmpeg"
-                            } else {
-                                "ffmpegthumbnailer / ffmpeg"
-                            };
-                            ui.label("Thumbnails from:");
-                            mn::radio(ui, thumb_source, SourceOrder::SystemFirst, "&System first")
-                                .on_hover_text(format!("{system}, then uncmd's built-in image decoders"));
-                            mn::radio(ui, thumb_source, SourceOrder::BuiltinFirst, "&Built-in first")
-                                .on_hover_text(format!("uncmd's built-in image decoders, then {system}"));
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Online files:");
-                            mn::radio(ui, online_files, OnlineFiles::Never, "&Never download")
-                                .on_hover_text("Thumbnails of files stored only in the cloud (OneDrive, Dropbox, iCloud…) come from the system's cache only");
-                            mn::radio(ui, online_files, OnlineFiles::Ask, "As&k")
-                                .on_hover_text("Like \"Never\", plus a ☁ button next to the path to download the folder's online files for their thumbnails");
-                            mn::radio(ui, online_files, OnlineFiles::Always, "&Always download")
-                                .on_hover_text("Thumbnails read online files like local ones, which downloads them");
-                        });
-                        mn::checkbox(ui, quick_filter, "&Quick search (Alt+letters) shows only the matching items");
-                        mn::checkbox(ui, &mut vis.hidden, "Show &hidden files (Ctrl+H)");
-                        if cfg!(windows) {
-                            mn::checkbox(ui, &mut vis.system, "Show s&ystem files (protected operating system files)");
-                            mn::checkbox(ui, shell_menu, "Right-click shows the Windows &Explorer menu")
-                                .on_hover_text("Off: uncmd's own menu.");
+                        let n = SETTINGS_PAGES.len();
+                        if next {
+                            *page = (*page + 1) % n;
                         }
-                        ui.add_space(6.0);
-                        ui.strong("Programs");
-                        egui::Grid::new("uncmd-settings-programs").num_columns(2).show(ui, |ui| {
-                            let hint = "system default";
-                            let focus = mn::field_label(ui, "&Viewer (F3):");
-                            let r = ui.add(egui::TextEdit::singleline(viewer).hint_text("built-in viewer").desired_width(320.0));
-                            if focus {
-                                r.request_focus();
-                            }
-                            ui.end_row();
-                            let focus = mn::field_label(ui, "Edi&tor (F4):");
-                            let r = ui.add(egui::TextEdit::singleline(editor).hint_text(hint).desired_width(320.0));
-                            if focus {
-                                r.request_focus();
-                            }
-                            ui.end_row();
-                        });
-                        ui.weak("A command line; %s is replaced by the file path (appended if missing).\nExample: \"C:\\Program Files\\Notepad++\\notepad++.exe\" %s");
-                        ui.add_space(6.0);
-                        toolbar_buttons_ui(ui, buttons, button_sel);
-                        ui.add_space(6.0);
-                        ui.strong("Settings file");
-                        let path = Settings::default_path().map(|p| p.display().to_string()).unwrap_or_else(|| "(none)".into());
-                        ui.add(egui::Label::new(egui::RichText::new(path).monospace()).selectable(true));
-                        if Settings::is_portable() {
-                            ui.weak("Portable: the settings file next to the uncmd program is used.");
-                        } else if mn::button(ui, "Make po&rtable")
-                            .on_hover_text(
-                                "Copy these settings next to the uncmd program and use that file from now on.\n\
-                                 Toolbar button paths in its folder (or one level up) become relative to it.",
-                            )
-                            .clicked()
-                        {
-                            make_portable = true;
+                        if prev {
+                            *page = (*page + n - 1) % n;
                         }
-                        ui.add_space(6.0);
-                        ui.weak("Changes apply immediately and are saved.");
+                        *page = (*page).min(n - 1);
+                        let mut line_x = 0.0;
+                        let pages = ui.horizontal_top(|ui| {
+                            // The pages, on the left.
+                            ui.vertical(|ui| {
+                                ui.set_width(130.0);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for (k, name) in SETTINGS_PAGES.iter().enumerate() {
+                                    let b = egui::Button::selectable(*page == k, *name).min_size(egui::vec2(130.0, 28.0));
+                                    if ui.add(b).clicked() {
+                                        *page = k;
+                                    }
+                                }
+                            });
+                            // (A drawn line: a separator here would take all the height.)
+                            line_x = ui.cursor().min.x + 8.0;
+                            ui.add_space(16.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(540.0);
+                                ui.set_min_height(380.0);
+                                ui.label(egui::RichText::new(SETTINGS_PAGES[*page]).heading());
+                                ui.separator();
+                                ui.add_space(4.0);
+                                match *page {
+                                    0 => {
+                                        egui::Grid::new("uncmd-settings-display").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+                                            ui.label("Colors:");
+                                            ui.horizontal(|ui| {
+                                                mn::radio(ui, theme, ColorTheme::Dark, "Dark &gray");
+                                                mn::radio(ui, theme, ColorTheme::DarkBlue, "Dark bl&ue");
+                                                mn::radio(ui, theme, ColorTheme::ClassicBlue, "Classic blue");
+                                            });
+                                            ui.end_row();
+                                            ui.label("File icons:");
+                                            mn::checkbox(ui, show_icons, "Show file &icons");
+                                            ui.end_row();
+                                            ui.label("Thumbnail size:");
+                                            ui.horizontal(|ui| {
+                                                for &n in THUMBNAIL_SIZES {
+                                                    ui.radio_value(thumb_size, n, n.to_string());
+                                                }
+                                            });
+                                            ui.end_row();
+                                            let system = if cfg!(windows) {
+                                                "Windows thumbnail handlers (as in Explorer)"
+                                            } else if cfg!(target_os = "macos") {
+                                                "QuickLook / ffmpeg"
+                                            } else {
+                                                "ffmpegthumbnailer / ffmpeg"
+                                            };
+                                            ui.label("Thumbnails from:");
+                                            ui.horizontal(|ui| {
+                                                mn::radio(ui, thumb_source, SourceOrder::SystemFirst, "&System first")
+                                                    .on_hover_text(format!("{system}, then uncmd's built-in image decoders"));
+                                                mn::radio(ui, thumb_source, SourceOrder::BuiltinFirst, "&Built-in first")
+                                                    .on_hover_text(format!("uncmd's built-in image decoders, then {system}"));
+                                            });
+                                            ui.end_row();
+                                            ui.label("Online files:").on_hover_text(
+                                                "Files stored only in the cloud (OneDrive, Dropbox, iCloud…): \
+                                                 whether thumbnails and Find may download them",
+                                            );
+                                            ui.horizontal(|ui| {
+                                                mn::radio(ui, online_files, OnlineFiles::Never, "&Never download")
+                                                    .on_hover_text("Thumbnails of files stored only in the cloud come from the system's cache only");
+                                                mn::radio(ui, online_files, OnlineFiles::Ask, "As&k")
+                                                    .on_hover_text("Like \"Never\", plus a ☁ button next to the path to download the folder's online files");
+                                                mn::radio(ui, online_files, OnlineFiles::Always, "&Always download")
+                                                    .on_hover_text("Thumbnails and Find read online files like local ones, which downloads them");
+                                            });
+                                            ui.end_row();
+                                        });
+                                    }
+                                    1 => {
+                                        ui.spacing_mut().item_spacing.y = 10.0;
+                                        mn::checkbox(ui, &mut vis.hidden, "Show &hidden files (Ctrl+H)");
+                                        if cfg!(windows) {
+                                            mn::checkbox(ui, &mut vis.system, "Show s&ystem files (protected operating system files)");
+                                        }
+                                        mn::checkbox(ui, quick_filter, "&Quick search (Alt+letters) shows only the matching items");
+                                        if cfg!(windows) {
+                                            mn::checkbox(ui, shell_menu, "Right-click shows the Windows &Explorer menu")
+                                                .on_hover_text("Off: uncmd's own menu.");
+                                        }
+                                    }
+                                    2 => {
+                                        let help = "A command line; %s is replaced by the file path (added at the end if missing).\n\
+                                                    Example: \"C:\\Program Files\\Notepad++\\notepad++.exe\" %s";
+                                        egui::Grid::new("uncmd-settings-programs").num_columns(3).spacing([8.0, 10.0]).show(ui, |ui| {
+                                            for (label, value, hint) in [
+                                                ("&Viewer (F3):", &mut *viewer, "built-in viewer"),
+                                                ("Edi&tor (F4):", &mut *editor, "system default"),
+                                            ] {
+                                                let focus = mn::field_label(ui, label);
+                                                // (Sized: in a grid a text box only gets the column's width.)
+                                                let h = ui.spacing().interact_size.y;
+                                                let r = ui.add_sized([380.0, h], egui::TextEdit::singleline(value).hint_text(hint)).on_hover_text(help);
+                                                if focus {
+                                                    r.request_focus();
+                                                }
+                                                if ui.button("…").on_hover_text("Choose the program").clicked() {
+                                                    if let Some(f) = browse(value, false) {
+                                                        *value = if f.contains(' ') { format!("\"{f}\"") } else { f };
+                                                    }
+                                                }
+                                                ui.end_row();
+                                            }
+                                        });
+                                        ui.add_space(4.0);
+                                        ui.weak("%s is replaced by the file path (added at the end if missing).");
+                                    }
+                                    3 => toolbar_buttons_ui(ui, buttons, button_sel),
+                                    _ => {
+                                        ui.label("uncmd saves its settings, including the open folders, in:");
+                                        let mut path = Settings::default_path().map(|p| p.display().to_string()).unwrap_or_else(|| "(none)".into());
+                                        // (Selectable and copyable; edits are not kept.)
+                                        ui.add(egui::TextEdit::singleline(&mut path).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            if mn::button(ui, "&Go to the file").on_hover_text("Show it in the active panel").clicked() {
+                                                go_to_settings_file = true;
+                                            }
+                                            if !Settings::is_portable()
+                                                && mn::button(ui, "Make po&rtable")
+                                                    .on_hover_text(
+                                                        "Copy these settings next to the uncmd program and use that file from now on.\n\
+                                                         Toolbar button paths in its folder (or one level up) become relative to it.",
+                                                    )
+                                                    .clicked()
+                                            {
+                                                make_portable = true;
+                                            }
+                                        });
+                                        ui.add_space(8.0);
+                                        if Settings::is_portable() {
+                                            ui.weak("Portable: the settings file next to the uncmd program is used.");
+                                        } else {
+                                            ui.weak(
+                                                "Portable use: a settings.conf next to the uncmd program is used instead\n\
+                                                 (Make portable creates it), so uncmd and its tools can be copied together.",
+                                            );
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                        let r = pages.response.rect;
+                        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+                        ui.painter().vline(line_x, r.y_range(), stroke);
                     }
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("OK").clicked() {
-                        result = Some(true);
-                    }
-                    if !is_message && ui.button("Cancel").clicked() {
-                        result = Some(false);
-                    }
-                });
+                if is_options {
+                    // Changes apply right away: just Close, on the right.
+                    ui.separator();
+                    // (One row high: the window fits its contents, which must not take all the height.)
+                    let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("  Close  ").clicked() {
+                            result = Some(true);
+                        }
+                        ui.weak("Changes apply immediately and are saved.");
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() {
+                            result = Some(true);
+                        }
+                        if !is_message && ui.button("Cancel").clicked() {
+                            result = Some(false);
+                        }
+                    });
+                }
         };
         let shown = if window_name.is_some() {
             viewport::show(ctx, &spec, body)
@@ -1155,6 +1258,16 @@ impl UncmdApp {
 
         if jump {
             result = Some(true);
+        }
+        if go_to_settings_file {
+            if let Some(file) = Settings::default_path() {
+                if let Some(dir) = file.parent() {
+                    let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let vis = self.vis;
+                    self.panels[self.active].navigate(dir, vis, name.as_deref());
+                    result = Some(true);
+                }
+            }
         }
         if make_portable {
             self.capture_state();
@@ -1883,7 +1996,7 @@ impl UncmdApp {
                 ("⭐ Favorites", Action::Favorites, "Ctrl+D: jump to or add favorite folders"),
                 ("🔍 Find", Action::Find, "Alt+F7: find files by name, text, date, size, attributes"),
                 ("⚙ Settings", Action::Options, "Hidden and system files, icons, thumbnails, viewer and editor, context menu"),
-                ("Help", Action::Help, "F1: all keyboard shortcuts"),
+                ("❓ Help", Action::Help, "F1: all keyboard shortcuts"),
             ] {
                 if ui.button(label).on_hover_text(tip).clicked() {
                     self.perform(action, ctx);
@@ -1891,7 +2004,7 @@ impl UncmdApp {
             }
             let grid = self.panels[self.active].view == PanelView::Thumbnails;
             if ui
-                .add(egui::Button::new("Thumbnails").selected(grid))
+                .add(egui::Button::new("🖼 Thumbnails").selected(grid))
                 .on_hover_text("Show the active panel as a grid of thumbnails (Ctrl+Shift+F1; Ctrl+F2: details)")
                 .clicked()
             {
@@ -1900,7 +2013,9 @@ impl UncmdApp {
             // The user's own buttons (Settings → Toolbar buttons).
             let mut run = None;
             if !self.settings.buttons.is_empty() {
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(4.0);
             }
             for (i, b) in self.settings.buttons.iter().enumerate() {
                 let icon = if self.settings.show_icons { self.icons.button_icon(ctx, b) } else { None };
@@ -1949,7 +2064,14 @@ impl UncmdApp {
         let mut clicked = None;
         ui.columns(FKEY_BAR.len(), |cols| {
             for (col, &(label, action)) in cols.iter_mut().zip(FKEY_BAR) {
-                if col.add_sized([col.available_width(), 24.0], egui::Button::new(label)).clicked() {
+                // "F5" dimmed, the action in normal text.
+                let (key, name) = label.split_once(' ').unwrap_or(("", label));
+                let mut job = egui::text::LayoutJob::default();
+                let font = egui::TextStyle::Button.resolve(col.style());
+                let v = col.visuals();
+                job.append(key, 0.0, egui::TextFormat::simple(font.clone(), v.weak_text_color()));
+                job.append(name, 6.0, egui::TextFormat::simple(font, v.widgets.inactive.fg_stroke.color));
+                if col.add_sized([col.available_width(), 24.0], egui::Button::new(job)).clicked() {
                     clicked = Some(action);
                 }
             }
@@ -1972,68 +2094,115 @@ fn button_text(b: &ToolButton, has_icon: bool) -> String {
     stem.filter(|s| !s.is_empty()).unwrap_or_else(|| "?".into())
 }
 
-/// Settings: add, remove, reorder and edit the user's toolbar buttons.
+/// Settings: add, remove, reorder and edit the user's toolbar buttons: the
+/// list on the left, the selected button's fields on the right.
 fn toolbar_buttons_ui(ui: &mut egui::Ui, buttons: &mut Vec<ToolButton>, sel: &mut usize) {
-    ui.strong("Toolbar buttons");
     *sel = (*sel).min(buttons.len().saturating_sub(1));
-    ui.horizontal_wrapped(|ui| {
-        for (i, b) in buttons.iter().enumerate() {
-            if ui.selectable_label(*sel == i, button_text(b, false)).clicked() {
-                *sel = i;
-            }
-        }
-        if buttons.is_empty() {
-            ui.weak("none yet");
-        }
-    });
-    ui.horizontal(|ui| {
-        if mn::button(ui, "A&dd").on_hover_text("A new button after the selected one").clicked() {
-            let at = if buttons.is_empty() { 0 } else { *sel + 1 };
-            buttons.insert(at, ToolButton { label: "New".into(), ..Default::default() });
-            *sel = at;
-        }
-        let n = buttons.len();
-        if mn::button_enabled(ui, n > 0, "Re&move").clicked() {
-            buttons.remove(*sel);
-            *sel = (*sel).min(buttons.len().saturating_sub(1));
-        }
-        if ui.add_enabled(n > 0 && *sel > 0, egui::Button::new("←")).on_hover_text("Move left").clicked() {
-            buttons.swap(*sel, *sel - 1);
-            *sel -= 1;
-        }
-        if ui.add_enabled(*sel + 1 < n, egui::Button::new("→")).on_hover_text("Move right").clicked() {
-            buttons.swap(*sel, *sel + 1);
-            *sel += 1;
-        }
-    });
-    if let Some(b) = buttons.get_mut(*sel) {
-        egui::Grid::new("uncmd-settings-buttons").num_columns(2).show(ui, |ui| {
-            for (label, value, hint) in [
-                ("&Label:", &mut b.label, "text on the button (may be empty with an icon)"),
-                ("&Command:", &mut b.command, "program, e.g. notepad.exe or a full path"),
-                ("&Parameters:", &mut b.params, "e.g. %S"),
-                ("Start f&older:", &mut b.start_dir, "the active panel's folder"),
-                ("Icon &file:", &mut b.icon, "the program's icon (.exe, .dll, .ico)"),
-                ("Hover te&xt:", &mut b.tooltip, "the command line"),
-            ] {
-                let focus = mn::field_label(ui, label);
-                let r = ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(320.0));
-                if focus {
-                    r.request_focus();
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(140.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(124.0);
+                egui::ScrollArea::vertical().max_height(190.0).min_scrolled_height(190.0).show(ui, |ui| {
+                    ui.set_min_height(190.0);
+                    for (i, b) in buttons.iter().enumerate() {
+                        let item = egui::Button::selectable(*sel == i, button_text(b, false)).min_size(egui::vec2(120.0, 0.0));
+                        if ui.add(item).clicked() {
+                            *sel = i;
+                        }
+                    }
+                    if buttons.is_empty() {
+                        ui.weak("No buttons yet");
+                    }
+                });
+            });
+            let n = buttons.len();
+            ui.horizontal(|ui| {
+                if mn::button(ui, "A&dd").on_hover_text("A new button after the selected one").clicked() {
+                    let at = if buttons.is_empty() { 0 } else { *sel + 1 };
+                    buttons.insert(at, ToolButton { label: "New".into(), ..Default::default() });
+                    *sel = at;
                 }
-                ui.end_row();
-            }
+                if mn::button_enabled(ui, n > 0, "Re&move").clicked() {
+                    buttons.remove(*sel);
+                    *sel = (*sel).min(buttons.len().saturating_sub(1));
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(n > 0 && *sel > 0, egui::Button::new("⬆ Up")).on_hover_text("Move left on the toolbar").clicked() {
+                    buttons.swap(*sel, *sel - 1);
+                    *sel -= 1;
+                }
+                if ui.add_enabled(*sel + 1 < n, egui::Button::new("⬇ Down")).on_hover_text("Move right on the toolbar").clicked() {
+                    buttons.swap(*sel, *sel + 1);
+                    *sel += 1;
+                }
+            });
         });
-        ui.weak(
-            "Parameters: %P this folder, %T the other panel's folder,\n\
-             %F / %N the path / name under the cursor,\n\
-             %S the marked items (or the one under the cursor).\n\
-             Paths are quoted; %% is a %.\n\
-             Relative command, folder and icon paths are relative to\n\
-             the settings file's folder (uncmd's folder when portable).",
-        );
-    }
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            let Some(b) = buttons.get_mut(*sel) else {
+                ui.weak("Add a button to put a program on the toolbar.");
+                return;
+            };
+            let params_help = "%P this folder, %T the other panel's folder,\n\
+                               %F / %N the path / name under the cursor,\n\
+                               %S the marked items (or the one under the cursor).\n\
+                               Paths are quoted; %% is a %.";
+            let relative = "A relative path is relative to the settings file's folder\n(uncmd's folder when portable).";
+            egui::Grid::new("uncmd-settings-buttons").num_columns(3).spacing([8.0, 8.0]).show(ui, |ui| {
+                // (label, value, hint, hover help, browse: None / Some(folder?))
+                for (label, value, hint, help, pick) in [
+                    ("&Label:", &mut b.label, "text on the button", "May be empty when the button has an icon.", None),
+                    ("&Command:", &mut b.command, "e.g. notepad.exe", relative, Some(false)),
+                    ("&Parameters:", &mut b.params, "e.g. %S", params_help, None),
+                    ("Start f&older:", &mut b.start_dir, "the active panel's folder", relative, Some(true)),
+                    ("Icon &file:", &mut b.icon, "the program's icon", "An .exe, .dll or .ico file.", Some(false)),
+                    ("Hover te&xt:", &mut b.tooltip, "the command line", "Shown when the mouse is over the button.", None),
+                ] {
+                    let focus = mn::field_label(ui, label);
+                    // (Sized: in a grid a text box only gets the column's width.)
+                    let h = ui.spacing().interact_size.y;
+                    let r = ui.add_sized([250.0, h], egui::TextEdit::singleline(value).hint_text(hint)).on_hover_text(help);
+                    if focus {
+                        r.request_focus();
+                    }
+                    match pick {
+                        Some(folder) => {
+                            let tip = if folder { "Choose the folder" } else { "Choose the file" };
+                            if ui.button("…").on_hover_text(tip).clicked() {
+                                if let Some(f) = browse(value, folder) {
+                                    *value = f;
+                                }
+                            }
+                        }
+                        None => {
+                            ui.label("");
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.add_space(4.0);
+            ui.weak("Parameters: %P folder, %T other folder,\n%F / %N path / name under the cursor,\n%S marked items. Hover a field for more.");
+        });
+    });
 }
+
+/// A file (or `folder`) chosen in the system's dialog, starting where `current` points.
+fn browse(current: &str, folder: bool) -> Option<String> {
+    let cur = std::path::Path::new(current.trim().trim_matches('"'));
+    let mut d = rfd::FileDialog::new();
+    let start = if folder && cur.is_dir() { Some(cur) } else { cur.parent().filter(|p| p.is_dir()) };
+    if let Some(dir) = start {
+        d = d.set_directory(dir);
+    }
+    let picked = if folder { d.pick_folder() } else { d.pick_file() };
+    picked.map(|p| p.display().to_string())
+}
+
+/// The pages of the Settings window.
+const SETTINGS_PAGES: &[&str] = &["Display", "Files", "Programs", "Toolbar", "Settings file"];
 
 fn focus_field(key: bool, field: egui::Response) {
     if key {
@@ -2894,6 +3063,7 @@ mod tests {
         let mut a = app(&d);
         let ctx = egui::Context::default();
         a.dialog = Some(Dialog::Options);
+        a.settings_page = 1; // Files
         let hidden = a.vis.hidden;
         // The first frame of a new window is an invisible sizing pass.
         let mut out = ctx.run_ui(test_raw_input(&[]), |ui| a.show_dialog(ui.ctx()));
@@ -2904,6 +3074,12 @@ mod tests {
         out.textures_delta.clear();
         assert_eq!(a.vis.hidden, !hidden, "Alt+H: Show hidden files");
         assert!(a.dialog.is_some(), "the dialog stays open");
+        // Ctrl+Shift+Tab: the previous page (Display).
+        let mut raw = test_raw_input(&[]);
+        raw.events = vec![key_event(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT)];
+        let mut out = ctx.run_ui(raw, |ui| a.show_dialog(ui.ctx()));
+        out.textures_delta.clear();
+        assert_eq!(a.settings_page, 0);
         // A radio button: Alt+B selects "Built-in first".
         let mut raw = test_raw_input(&[]);
         raw.events = vec![key_event(Key::B, Modifiers::ALT)];

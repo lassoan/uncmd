@@ -114,9 +114,13 @@ On macOS, Ctrl means Cmd.
   a cloud. Thumbnails never download them unless allowed (Settings: never /
   ask / always). In "ask" mode a ☁ button at the end of the path bar downloads
   the folder's online files for their thumbnails.
-- **Settings** (toolbar ⚙): hidden and system files (both shown by default, faded; system files get an orange badge), icons, thumbnail size and source, online files (also used by Find: a text search skips files stored only in the cloud unless allowed, and in "ask" mode offers to download and search them), viewer and editor commands (`%s` = file path), Explorer menu, toolbar buttons. They live in `%APPDATA%\uncmd\settings.conf`,
+- **Settings** (toolbar ⚙; pages Display, Files, Programs, Toolbar, Settings file; Ctrl+Tab switches pages): hidden and system files (both shown by default, faded; system files get an orange badge), icons, thumbnail size and source, online files (also used by Find: a text search skips files stored only in the cloud unless allowed, and in "ask" mode offers to download and search them), viewer and editor commands (`%s` = file path), Explorer menu, toolbar buttons. They live in `%APPDATA%\uncmd\settings.conf`,
   `~/Library/Application Support/uncmd/settings.conf` or
   `~/.config/uncmd/settings.conf`. Passwords are never stored.
+- **Demo files for testing and screenshots:** `cargo run -p uncmd-core --example demo_fs`
+  creates a realistic developer's home folder (projects with git folders, downloads,
+  pictures…) in the temp folder and prints how to start uncmd on it with its own
+  settings file (`UNCMD_CONFIG`), leaving yours untouched.
 - **Colors** (Settings → Display): dark gray (default), dark blue, or classic blue.
 - **Portable use:** Settings → Settings file → *Make portable* copies the settings
   next to the uncmd program; or put a `settings.conf` (it may be empty) there

@@ -49,7 +49,7 @@ fn dark_blue() -> Visuals {
     w.active.weak_bg_fill = rgb(62, 74, 100);
     w.open.bg_fill = rgb(40, 47, 64);
     w.open.weak_bg_fill = rgb(40, 47, 64);
-    v.selection.bg_fill = rgb(32, 86, 150);
+    v.selection.bg_fill = rgb(40, 76, 122);
     v.selection.stroke = Stroke::new(1.0, rgb(200, 225, 255));
     v
 }
