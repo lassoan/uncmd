@@ -417,14 +417,31 @@ fn sftp_host_keys_auth_and_transfers() {
 
 // ------------------------------------------------------------------- FTP --
 
+/// First port of `len` consecutive free ports below every OS's ephemeral range
+/// (Linux 32768+, macOS/Windows 49152+). libunftp picks passive ports at random
+/// with SO_REUSEADDR; a small range inside the ephemeral range collides with the
+/// client's own source ports and TIME_WAIT sockets, which macOS answers with
+/// "connection refused".
+fn free_passive_range(len: u16) -> u16 {
+    let seed = std::process::id() as u64 ^ std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
+    for i in 0..100u64 {
+        let base = 20_000 + ((seed.wrapping_add(i * 7919)) % 10_000) as u16;
+        if (base..base + len).all(|p| StdListener::bind(("127.0.0.1", p)).is_ok()) {
+            return base;
+        }
+    }
+    panic!("no free passive port range");
+}
+
 fn start_ftp_server(root: PathBuf) -> u16 {
+    const PASSIVE_LEN: u16 = 200;
     let port = free_port();
-    let passive = free_port();
+    let passive = free_passive_range(PASSIVE_LEN);
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
             let server = libunftp::ServerBuilder::new(Box::new(move || unftp_sbe_fs::Filesystem::new(root.clone()).unwrap()))
-                .passive_ports(passive..=passive.saturating_add(20))
+                .passive_ports(passive..=passive + PASSIVE_LEN - 1)
                 .build()
                 .unwrap();
             server.listen(format!("127.0.0.1:{port}")).await.unwrap();
