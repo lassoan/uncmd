@@ -43,8 +43,12 @@ jobs:
         run: |
           base="uncmd-${GITHUB_REF_NAME}-${{ matrix.name }}"
           mkdir "$base"
-          cp README.md LICENSE "$base/"
+          # Plain-text documents that open with a double-click everywhere.
+          cp USER_GUIDE.md "$base/USER_GUIDE.txt"
+          cp LICENSE "$base/LICENSE.txt"
           if [ "$RUNNER_OS" = "Windows" ]; then
+            # Windows line endings for older text viewers.
+            for f in "$base"/*.txt; do sed -i 's/\r*$/\r/' "$f"; done
             cp target/release/uncmd.exe "$base/"
             7z a "$base.zip" "$base" > /dev/null
             echo "ASSET=$base.zip" >> "$GITHUB_ENV"

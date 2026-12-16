@@ -205,7 +205,8 @@ pub fn sort_entries(entries: &mut [Entry], key: SortKey, ascending: bool) {
 }
 
 /// Case-insensitive "natural" order: digit runs compare by value, so
-/// "file2" < "file10".
+/// "file2" < "file10". Long runs on both sides (dates, timestamps) compare
+/// digit by digit, so "202606-x" < "20260822-y" < "202612-z".
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
     loop {
@@ -215,8 +216,12 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             (Some(_), None) => return Ordering::Greater,
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
                 let (na, nb) = (take_digits(&mut ai), take_digits(&mut bi));
-                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
-                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                let ord = if na.len() >= DATE_DIGITS && nb.len() >= DATE_DIGITS {
+                    na.cmp(&nb)
+                } else {
+                    let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                    ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb))
+                };
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -232,6 +237,10 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
         }
     }
 }
+
+/// Digit runs at least this long on both sides are compared digit by digit
+/// (YYYYMM, YYYYMMDD, timestamps), not by value.
+const DATE_DIGITS: usize = 6;
 
 fn take_digits(it: &mut Peekable<Chars<'_>>) -> String {
     let mut s = String::new();
@@ -254,6 +263,13 @@ mod tests {
         let mut v = vec!["file10", "File2", "file1", "a", "file02b"];
         v.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(v, ["a", "file1", "File2", "file02b", "file10"]);
+    }
+
+    #[test]
+    fn date_names_stay_in_date_order() {
+        let mut v = vec!["202612-Boston", "20260822-SlicerRetreat", "202601-LasPalmas", "202611-CHOP", "2025", "20261201"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["2025", "202601-LasPalmas", "20260822-SlicerRetreat", "202611-CHOP", "202612-Boston", "20261201"]);
     }
 
     #[test]
