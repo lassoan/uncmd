@@ -138,6 +138,8 @@ impl ConnectForm {
 /// Keyboard input captured from egui.
 enum Input {
     Key(Key, Modifiers),
+    /// Auto-repeat of a key that is held down.
+    Repeat(Key, Modifiers),
     Text(String),
 }
 
@@ -213,6 +215,9 @@ pub struct UncmdApp {
     connecting: Option<Connecting>,
     /// Keyboard input taken away from egui in `raw_input_hook`, in order.
     inputs: Vec<Input>,
+    /// The panel key held down (egui has not marked repeats yet when the
+    /// keys are captured).
+    held_key: Option<Key>,
     /// Alt+letter was handled as a key; drop the matching text event.
     skip_text: Option<char>,
     icons: IconCache,
@@ -310,6 +315,7 @@ impl UncmdApp {
             viewer_serial: 0,
             connecting: None,
             inputs: Vec::new(),
+            held_key: None,
             skip_text: None,
             icons: IconCache::default(),
             thumbs: ThumbService::default(),
@@ -967,6 +973,7 @@ impl UncmdApp {
             }
         }
         let current_place = self.panels[self.active].favorite_text();
+        let active_rect = self.panel_rects[self.active];
         let Some(dialog) = &mut self.dialog else { return };
         let history = &self.settings.connections;
         let favorites = &mut self.settings.favorites;
@@ -1011,6 +1018,8 @@ impl UncmdApp {
             title: &title,
             size: egui::vec2(456.0, 200.0),
             fit: true,
+            // Ctrl+D opens over the panel it acts on.
+            over: matches!(dialog, Dialog::Favorites { .. }).then_some(active_rect),
         };
         let body = |ui: &mut egui::Ui| {
                 let ctx = ui.ctx().clone();
@@ -1499,6 +1508,12 @@ impl UncmdApp {
             }
             match ev {
                 Input::Key(key, m) => self.handle_key(key, m, ctx),
+                Input::Repeat(key, m) => {
+                    let a = self.active;
+                    self.panels[a].key_repeat = true;
+                    self.handle_key(key, m, ctx);
+                    self.panels[a].key_repeat = false;
+                }
                 Input::Text(text) => {
                     for ch in text.chars().filter(|c| !c.is_control()) {
                         if self.skip_text.take().is_some_and(|s| s.to_lowercase().eq(ch.to_lowercase())) {
@@ -2285,28 +2300,74 @@ fn close_button(ui: &mut egui::Ui, height: f32) -> egui::Response {
     resp
 }
 
-/// Tab strip above a panel: click selects, middle-click or ✕ closes, + opens a tab.
+/// Tab strip above a panel: click selects, middle-click or ✕ closes, + opens a
+/// tab. Tabs that do not fit in the panel's width scroll sideways (mouse
+/// wheel or touchpad; there is no scroll bar, it would cover them); a newly
+/// selected tab is scrolled into view.
 fn tab_bar(ui: &mut egui::Ui, labels: &[String], current: usize) -> Option<TabEvent> {
     let mut ev = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for (k, label) in labels.iter().enumerate() {
-            let r = ui.selectable_label(k == current, label.as_str()).on_hover_text("Ctrl+Tab: next tab · middle-click: close");
-            if r.clicked() {
-                ev = Some(TabEvent::Select(k));
-            }
-            if r.middle_clicked() && labels.len() > 1 {
-                ev = Some(TabEvent::Close(k));
-            }
-            if k == current && labels.len() > 1 && close_button(ui, r.rect.height()).on_hover_text("Close tab (Ctrl+W)").clicked() {
-                ev = Some(TabEvent::Close(k));
-            }
-        }
+    // Which tab was current last frame: scroll only when it changes, so the
+    // strip can be scrolled away from it by hand.
+    let seen_id = ui.scope_id().with("uncmd-tab-seen");
+    let seen = ui.data(|d| d.get_temp::<(usize, usize)>(seen_id));
+    let reveal = seen != Some((current, labels.len()));
+    ui.data_mut(|d| d.insert_temp(seen_id, (current, labels.len())));
+    // The + stays at the right; the tabs scroll in the rest of the row.
+    let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if ui.small_button("+").on_hover_text("New tab (Ctrl+T)").clicked() {
             ev = Some(TabEvent::New);
         }
+        // An ordinary (vertical) mouse wheel scrolls the tabs sideways too:
+        // where they were last frame, and how far they could scroll.
+        let wheel_id = ui.scope_id().with("uncmd-tab-wheel");
+        let mut scroll = egui::ScrollArea::horizontal()
+            .id_salt("uncmd-tabs")
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+        let dy = ui.input(|i| i.smooth_scroll_delta.y);
+        if let Some((rect, offset, max)) = ui.data(|d| d.get_temp::<(egui::Rect, f32, f32)>(wheel_id)) {
+            if dy != 0.0 && ui.rect_contains_pointer(rect) {
+                scroll = scroll.horizontal_scroll_offset((offset - dy).clamp(0.0, max));
+            }
+        }
+        let area = scroll.show(ui, |ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                tab_strip(ui, labels, current, reveal, &mut ev);
+            });
+        });
+        let max = (area.content_size.x - area.inner_rect.width()).max(0.0);
+        ui.data_mut(|d| d.insert_temp(wheel_id, (area.inner_rect, area.state.clamped_offset().x, max)));
     });
     ev
+}
+
+/// The tabs in a row, the current one with its close button.
+fn tab_strip(ui: &mut egui::Ui, labels: &[String], current: usize, reveal: bool, ev: &mut Option<TabEvent>) {
+    for (k, label) in labels.iter().enumerate() {
+        let r = ui.selectable_label(k == current, label.as_str()).on_hover_text("Ctrl+Tab: next tab · middle-click: close");
+        if r.clicked() {
+            *ev = Some(TabEvent::Select(k));
+        }
+        if r.middle_clicked() && labels.len() > 1 {
+            *ev = Some(TabEvent::Close(k));
+        }
+        if k != current {
+            continue;
+        }
+        let mut shown = r.rect;
+        if labels.len() > 1 {
+            let close = close_button(ui, r.rect.height()).on_hover_text("Close tab (Ctrl+W)");
+            shown = shown.union(close.rect);
+            if close.clicked() {
+                *ev = Some(TabEvent::Close(k));
+            }
+        }
+        if reveal {
+            ui.scroll_to_rect(shown, None);
+        }
+    }
 }
 
 /// Favorites matching `filter` (case-insensitive), best first: display name
@@ -2671,7 +2732,8 @@ fn favorites_ui(
                 .on_disabled_hover_text("This folder is already a favorite")
                 .clicked();
             if !favorites.is_empty() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     done = mn::button(ui, "D&one").on_hover_text("Hide the edit buttons").clicked();
                 });
             }
@@ -2707,7 +2769,8 @@ fn favorites_ui(
     } else {
         ui.horizontal(|ui| {
             ui.weak("↑/↓ select · Enter go · Esc close");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let key = mn::pressed(ui.ctx(), "&Edit…");
                 if ui
                     .small_button(mn::small(ui, "&Edit…"))
@@ -2792,6 +2855,8 @@ impl eframe::App for UncmdApp {
     /// Only the main window's input comes here: the Find window and the larger
     /// dialogs in their own OS windows get theirs directly.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Forgotten while the keys go elsewhere (put back below).
+        let mut held = self.held_key.take();
         // A dialog in its own window is modal: keys typed in the main window
         // are dropped and bring the dialog to the front.
         if let Some(name) = self.dialog.as_ref().filter(|d| d.separate(ctx)).and_then(Dialog::window_name) {
@@ -2823,7 +2888,11 @@ impl eframe::App for UncmdApp {
         }
         raw_input.events.retain(|ev| match ev {
             egui::Event::Key { key, pressed, modifiers, .. } => {
-                if *pressed {
+                if !*pressed {
+                    held = None;
+                } else if held.replace(*key) == Some(*key) {
+                    inputs.push(Input::Repeat(*key, *modifiers));
+                } else {
                     inputs.push(Input::Key(*key, *modifiers));
                 }
                 false
@@ -2832,8 +2901,13 @@ impl eframe::App for UncmdApp {
                 inputs.push(Input::Text(t.clone()));
                 false
             }
+            egui::Event::WindowFocused(_) => {
+                held = None; // the release may have gone to another window
+                true
+            }
             _ => true,
         });
+        self.held_key = held;
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -2887,13 +2961,17 @@ impl eframe::App for UncmdApp {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.columns(2, |cols| {
                 for (i, col) in cols.iter_mut().enumerate() {
+                    // What does not fit (a long tab row, wide columns) is cut
+                    // off at the panel's edge instead of drawn over the other.
+                    let area = col.max_rect();
+                    col.set_clip_rect(area.intersect(col.clip_rect()));
                     let r = col.push_id(i, |ui| {
                         if let Some(ev) = tab_bar(ui, &labels[i], current_tab[i]) {
                             tab_event = Some((i, ev));
                         }
                         panels[i].render(ui, i == active, roots, &mut opts)
                     });
-                    rects[i] = r.response.rect;
+                    rects[i] = r.response.rect.intersect(area);
                     outputs[i] = r.inner;
                 }
             });
@@ -3034,6 +3112,66 @@ mod tests {
 
     fn key(k: Key) -> Input {
         Input::Key(k, Modifiers::NONE)
+    }
+
+    #[test]
+    fn marking_a_marked_item_unmarks_it() {
+        let d = test_dir("marks");
+        let mut a = app(&d); // "..", sub, alpha.txt, beta.txt, bravo.txt
+        let shift = |k| Input::Key(k, Modifiers::SHIFT);
+        let marks = |a: &UncmdApp| a.panels[0].rows.iter().map(|r| if r.marked { 'x' } else { '-' }).collect::<String>();
+        a.panels[0].cursor = 1;
+        feed(&mut a, vec![shift(Key::ArrowDown), shift(Key::ArrowDown)]);
+        assert_eq!(marks(&a), "-xx--");
+        // Over the same items again: unmarked, up and down, and with Insert.
+        a.panels[0].cursor = 1;
+        feed(&mut a, vec![shift(Key::ArrowDown)]);
+        assert_eq!(marks(&a), "--x--");
+        feed(&mut a, vec![shift(Key::ArrowUp)]);
+        assert_eq!(marks(&a), "-----");
+        a.panels[0].cursor = 2;
+        feed(&mut a, vec![key(Key::Insert)]);
+        a.panels[0].cursor = 2;
+        feed(&mut a, vec![key(Key::Insert)]);
+        assert_eq!((marks(&a).as_str(), a.panels[0].cursor), ("-----", 3));
+        // Several rows at once follow the item under the cursor.
+        a.panels[0].rows[3].marked = true;
+        a.panels[0].cursor = 1;
+        feed(&mut a, vec![shift(Key::End)]);
+        assert_eq!(marks(&a), "-xxxx");
+        feed(&mut a, vec![shift(Key::Home)]);
+        assert_eq!(marks(&a), "-----");
+        feed(&mut a, vec![shift(Key::End)]); // from ".."
+        assert_eq!(marks(&a), "-xxxx");
+        feed(&mut a, vec![key(Key::Home), shift(Key::End)]);
+        assert_eq!(marks(&a), "-----");
+        // Held at the end of the list, the last item flips only once...
+        let held = |k, m| (0..5).map(|_| Input::Repeat(k, m)).collect::<Vec<_>>();
+        a.panels[0].cursor = 3;
+        feed(&mut a, vec![shift(Key::ArrowDown)]);
+        feed(&mut a, held(Key::ArrowDown, Modifiers::SHIFT));
+        assert_eq!(marks(&a), "---xx");
+        feed(&mut a, vec![shift(Key::ArrowDown)]); // ...until pressed again
+        assert_eq!(marks(&a), "---x-");
+        a.panels[0].cursor = 3;
+        feed(&mut a, vec![key(Key::Insert)]);
+        feed(&mut a, held(Key::Insert, Modifiers::NONE));
+        assert_eq!(marks(&a), "----x");
+    }
+
+    #[test]
+    fn held_keys_are_captured_as_repeats() {
+        use eframe::App as _;
+        let d = test_dir("held");
+        let mut a = app(&d);
+        let ctx = egui::Context::default();
+        let down = || key_event(Key::ArrowDown, Modifiers::SHIFT);
+        let up = egui::Event::Key { key: Key::ArrowDown, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::SHIFT };
+        let mut raw = test_raw_input(&[]);
+        raw.events = vec![down(), down(), up, down()];
+        a.raw_input_hook(&ctx, &mut raw);
+        let repeats: Vec<bool> = a.inputs.iter().map(|i| matches!(i, Input::Repeat(..))).collect();
+        assert_eq!(repeats, [false, true, false]);
     }
 
     #[test]
@@ -3772,6 +3910,28 @@ mod tests {
         dialog_frame(&mut a, &ctx, &[Key::Enter]);
         assert!(a.dialog.is_none(), "Enter closes the dialog");
         assert_eq!(a.panels[0].loc.local_dir(), Some(d.join("two").as_path()), "Enter jumps to the selected folder");
+    }
+
+    #[test]
+    fn favorites_open_over_the_active_panel() {
+        let d = test_dir("favplace");
+        let mut a = app(&d);
+        let ctx = egui::Context::default();
+        a.panel_rects = [
+            egui::Rect::from_min_max(egui::pos2(0.0, 40.0), egui::pos2(400.0, 760.0)),
+            egui::Rect::from_min_max(egui::pos2(400.0, 40.0), egui::pos2(1200.0, 760.0)),
+        ];
+        for side in [0, 1] {
+            a.active = side;
+            feed(&mut a, vec![ctrl(Key::D)]);
+            for _ in 0..3 {
+                dialog_frame(&mut a, &ctx, &[]);
+            }
+            let r = ctx.memory(|m| m.area_rect(egui::Id::unique("favorites"))).expect("favorites window shown");
+            assert!(a.panel_rects[side].x_range().contains(r.center().x), "side {side}: {r:?} not over the panel");
+            dialog_frame(&mut a, &ctx, &[Key::Escape]);
+            assert!(a.dialog.is_none());
+        }
     }
 
     #[test]

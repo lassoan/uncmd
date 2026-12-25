@@ -321,7 +321,7 @@ impl FindWindow {
     /// goes to the selected file); Esc closes. `enabled`: false while a
     /// message about it is shown (the window stays, greyed out).
     pub fn show(&mut self, ctx: &egui::Context, enabled: bool) -> FindAction {
-        let spec = viewport::Spec { id: VIEWPORT, title: "Find Files", size: egui::vec2(780.0, 560.0), fit: false };
+        let spec = viewport::Spec { id: VIEWPORT, title: "Find Files", size: egui::vec2(780.0, 560.0), fit: false, over: None };
         let shown = viewport::show(ctx, &spec, |ui| {
             if enabled {
                 self.contents(ui)

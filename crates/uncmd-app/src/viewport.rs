@@ -23,6 +23,18 @@ pub struct Spec<'a> {
     /// Fit the window to its contents (not resizable by the user), like a
     /// dialog; otherwise a resizable window of `size`.
     pub fit: bool,
+    /// Open over this part of the main window (in its coordinates), e.g. the
+    /// active panel, each time; otherwise centered at the first opening and
+    /// then where the user left it.
+    pub over: Option<egui::Rect>,
+}
+
+/// Where a window of `size` opens over `area` (both in the same coordinates):
+/// centered on it horizontally, near its top, kept inside `bounds`.
+fn place_over(area: egui::Rect, size: Vec2, bounds: egui::Rect) -> Pos2 {
+    let p = egui::pos2(area.center().x - size.x / 2.0, area.min.y + area.height() * 0.08);
+    let max = (bounds.max - size).max(bounds.min);
+    p.clamp(bounds.min, max)
 }
 
 pub struct Shown<R> {
@@ -61,7 +73,11 @@ pub fn show<R>(ctx: &egui::Context, spec: &Spec, body: impl FnOnce(&mut egui::Ui
     // First opening: centered over the main window. Later: where it was left
     // (the builder's position only applies when the window is created).
     let pos_id = egui::Id::unique(("uncmd-viewport-pos", spec.id));
-    let pos = ctx.data(|d| d.get_temp::<Pos2>(pos_id)).or_else(|| {
+    let over = spec.over.filter(|r| r.is_positive()).and_then(|area| {
+        let main = ctx.input(|i| i.viewport().inner_rect)?;
+        Some(place_over(area.translate(main.min.to_vec2()), spec.size, main))
+    });
+    let pos = over.or_else(|| ctx.data(|d| d.get_temp::<Pos2>(pos_id))).or_else(|| {
         let main = ctx.input(|i| i.viewport().outer_rect)?;
         // Dialogs grow to fit their contents: start them in the upper part.
         let top = if spec.fit { main.min.y + main.height() * 0.12 } else { main.center().y - spec.size.y / 2.0 };
@@ -140,7 +156,10 @@ pub fn show<R>(ctx: &egui::Context, spec: &Spec, body: impl FnOnce(&mut egui::Ui
 pub fn show_inside<R>(ctx: &egui::Context, spec: &Spec, body: impl FnOnce(&mut egui::Ui) -> R) -> Shown<R> {
     let mut open = true;
     let mut window = egui::Window::new(spec.title).id(egui::Id::unique(spec.id)).collapsible(false);
-    window = if spec.fit {
+    window = if let Some(area) = spec.over.filter(|r| r.is_positive()) {
+        let size = Vec2::new(spec.size.x, 0.0);
+        window.resizable(!spec.fit).fixed_pos(place_over(area, size, ctx.content_rect()))
+    } else if spec.fit {
         window.resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
     } else {
         window.resizable(true).default_size(spec.size).open(&mut open)

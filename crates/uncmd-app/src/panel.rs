@@ -133,6 +133,11 @@ pub struct Panel {
     pub ascending: bool,
     path_text: String,
     anchor: usize,
+    /// The key being handled is auto-repeating (held down).
+    pub key_repeat: bool,
+    /// The last marking key could not move on (end of the list): while it is
+    /// held, the item there is not flipped again and again.
+    mark_stuck: bool,
     scroll_to_cursor: bool,
     dir_mtime: Option<SystemTime>,
     page_rows: usize,
@@ -146,6 +151,8 @@ pub struct Panel {
     /// The cursor was moved with the keyboard: don't highlight the row under
     /// the mouse pointer until the mouse moves.
     hover_suppressed: bool,
+    /// Column widths (Name, Ext, Size, Date) of the last frame.
+    col_widths: Option<[f32; 4]>,
     /// The drive dropdown left of the path bar, while open (Alt+F1 / Alt+F2).
     pub drive_menu: Option<DriveMenu>,
     /// Details (rows) or thumbnails (grid).
@@ -311,6 +318,8 @@ impl Panel {
             sort,
             ascending,
             anchor: 0,
+            key_repeat: false,
+            mark_stuck: false,
             scroll_to_cursor: true,
             dir_mtime: None,
             page_rows: 20,
@@ -318,6 +327,7 @@ impl Panel {
             quick_filter: true,
             all_rows: None,
             hover_suppressed: false,
+            col_widths: None,
             drive_menu: None,
             view: PanelView::Details,
             grid_cols: 1,
@@ -631,16 +641,21 @@ impl Panel {
             CursorMove::Home => 0,
             CursorMove::End => last,
         };
-        if select {
-            // Mark the rows passed over (Shift+Down marks the current row and moves).
+        if select && !(self.key_repeat && self.mark_stuck && new == cur) {
+            // Mark the rows passed over (Shift+Down marks the current row and
+            // moves), or unmark them if the current row is already marked.
             let inclusive = matches!(mv, CursorMove::Home | CursorMove::End) || new == cur;
             let (lo, hi) = if new >= cur { (cur, new) } else { (new, cur) };
+            // (".." can't be marked: the row after it decides.)
+            let first = if self.rows[cur].parent { (cur + 1).min(hi) } else { cur };
+            let on = !self.rows[first].marked;
             for i in lo..=hi {
                 if inclusive || i != new {
-                    self.set_mark(i, true);
+                    self.set_mark(i, on);
                 }
             }
         }
+        self.mark_stuck = select && new == cur;
         self.cursor = new;
         self.anchor = new;
         self.scroll_to_cursor = true;
@@ -655,14 +670,19 @@ impl Panel {
         }
     }
 
+    /// Space (or Insert, with `advance`: also go to the next item).
     pub fn toggle_mark(&mut self, advance: bool) {
         let i = self.cursor;
+        if advance && self.key_repeat && self.mark_stuck {
+            return;
+        }
         if let Some(r) = self.rows.get(i) {
             let on = !r.marked;
             self.set_mark(i, on);
         }
         if advance {
             self.move_cursor(CursorMove::Right, false); // the next item, in both views
+            self.mark_stuck = self.cursor == i;
         }
     }
 
@@ -686,8 +706,10 @@ impl Panel {
             }
         } else if m.shift {
             let (lo, hi) = if i >= self.anchor { (self.anchor, i) } else { (i, self.anchor) };
+            // Shift+click on a marked item unmarks the range.
+            let on = self.rows.get(i).is_some_and(|r| r.parent || !r.marked);
             for k in lo..=hi {
-                self.set_mark(k, true);
+                self.set_mark(k, on);
             }
         }
         self.cursor = i;
@@ -1142,16 +1164,20 @@ impl Panel {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
 
-            // Room for the summary line or the (framed) quick search box.
-            let footer_h = ui.text_style_height(&egui::TextStyle::Body) + 14.0;
-            let table_h = (ui.available_height() - footer_h).max(60.0);
+            // The table's height is without its header row (the grid has
+            // none); below it, room for the summary line or the (framed)
+            // quick search box, which is a row tall.
+            let line_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0 + ui.spacing().item_spacing.y;
+            let (header_h, footer_h) = (line_h, line_h);
+            let table_h = (ui.available_height() - header_h - footer_h).max(60.0);
             match self.view {
-                PanelView::Details => self.table(ui, active, table_h, &mut out, opts),
-                // The table's height is without its header row; the grid has none.
-                PanelView::Thumbnails => {
-                    let header_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0 + ui.spacing().item_spacing.y;
-                    self.grid(ui, active, table_h + header_h, &mut out, opts)
+                // In its own area: the column dividers reach the bottom of
+                // the area, and would go through the summary line otherwise.
+                PanelView::Details => {
+                    let size = egui::vec2(ui.available_width(), header_h + table_h);
+                    ui.allocate_ui(size, |ui| self.table(ui, active, table_h, &mut out, opts));
                 }
+                PanelView::Thumbnails => self.grid(ui, active, table_h + header_h, &mut out, opts),
             }
             match &self.quick {
                 Some(text) if active => {
@@ -1223,15 +1249,23 @@ impl Panel {
         if ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             self.hover_suppressed = false; // the mouse moved: hover highlight is back
         }
+        // The columns always fit in the panel: a column can only grow into
+        // the free space (shrink another one first), and when the panel gets
+        // narrower they shrink, Name first. (Nothing is drawn outside the
+        // panel even when it is too narrow for all columns.)
+        let clip = ui.clip_rect();
+        ui.shrink_clip_rect(ui.max_rect());
+        let avail = ui.available_rect_before_wrap().width() - ui.spacing().scroll.allocated_width();
+        let ranges = fit_columns(self.col_widths, avail, ui.spacing().item_spacing.x);
         let mut builder = TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
             .sense(Sense::click_and_drag())
             .cell_layout(egui::Layout::left_to_right(Align::Center))
-            .column(Column::remainder().at_least(120.0).clip(true))
-            .column(Column::initial(55.0).at_least(30.0).clip(true))
-            .column(Column::initial(125.0).at_least(50.0).clip(true))
-            .column(Column::initial(125.0).at_least(60.0).clip(true))
+            .column(Column::remainder().range(ranges[0]).clip(true))
+            .column(Column::initial(COLUMNS[1].1).range(ranges[1]).clip(true))
+            .column(Column::initial(COLUMNS[2].1).range(ranges[2]).clip(true))
+            .column(Column::initial(COLUMNS[3].1).range(ranges[3]).clip(true))
             .min_scrolled_height(0.0)
             .max_scroll_height(height)
             .auto_shrink([false, false]);
@@ -1244,6 +1278,7 @@ impl Panel {
         let (sort, asc, cursor) = (self.sort, self.ascending, self.cursor);
         let rows = &self.rows;
         let mut sort_click = None;
+        let mut widths = None;
         let mut clicked = None;
         let mut double_clicked = None;
         let mut drag_started = None;
@@ -1275,6 +1310,9 @@ impl Panel {
                 }
             })
             .body(|body| {
+                if let Ok(w) = <[f32; 4]>::try_from(body.widths()) {
+                    widths = Some(w);
+                }
                 body.rows(row_h, rows.len(), |mut row| {
                     let i = row.index();
                     let r = &rows[i];
@@ -1365,6 +1403,10 @@ impl Panel {
                 });
             });
 
+        if widths.is_some() {
+            self.col_widths = widths;
+        }
+        ui.set_clip_rect(clip);
         if let Some(k) = sort_click {
             self.set_sort(k);
         }
@@ -1586,4 +1628,49 @@ struct ItemEvents {
 
 fn format_time(t: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// Name, Ext, Size, Date: the smallest and the initial width (Name takes
+/// the rest of the panel at first).
+const COLUMNS: [(f32, f32); 4] = [(120.0, 0.0), (30.0, 55.0), (50.0, 125.0), (60.0, 125.0)];
+
+/// Allowed width of each column so that all fit into `avail`: last frame's
+/// widths, shrunk if the panel got narrower (Name first, then Date, Size,
+/// Ext, down to their smallest widths), and each may grow by the free space.
+fn fit_columns(prev: Option<[f32; 4]>, avail: f32, spacing: f32) -> [egui::Rangef; 4] {
+    let room = avail - 3.0 * spacing - 1.0; // (1: rounding)
+    let fixed: f32 = COLUMNS[1..].iter().map(|c| c.1).sum();
+    let mut w = prev.unwrap_or([room - fixed, COLUMNS[1].1, COLUMNS[2].1, COLUMNS[3].1]);
+    for (x, (min, _)) in w.iter_mut().zip(COLUMNS) {
+        *x = x.max(min);
+    }
+    let mut excess = w.iter().sum::<f32>() - room;
+    for i in [0, 3, 2, 1] {
+        let cut = (w[i] - COLUMNS[i].0).min(excess).max(0.0);
+        w[i] -= cut;
+        excess -= cut;
+    }
+    let slack = (room - w.iter().sum::<f32>()).max(0.0);
+    std::array::from_fn(|i| egui::Rangef::new(COLUMNS[i].0, w[i] + slack))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_fit_in_the_panel() {
+        let max = |r: [egui::Rangef; 4]| r.map(|r| r.max);
+        // 700 wide: room for 675 besides the spacing. A column can grow
+        // only by the free space (70 here).
+        assert_eq!(max(fit_columns(Some([300.0, 55.0, 125.0, 125.0]), 700.0, 8.0)), [370.0, 125.0, 195.0, 195.0]);
+        // A column widened too far (or a narrower panel): Name shrinks first...
+        assert_eq!(max(fit_columns(Some([300.0, 55.0, 600.0, 125.0]), 700.0, 8.0)), [120.0, 55.0, 440.0, 60.0]);
+        // ...then Date, Size and Ext, down to their smallest widths.
+        assert_eq!(max(fit_columns(Some([300.0, 300.0, 300.0, 300.0]), 400.0, 8.0)), [120.0, 145.0, 50.0, 60.0]);
+        // Too narrow even for that: the smallest widths.
+        assert_eq!(max(fit_columns(Some([300.0; 4]), 100.0, 8.0)), [120.0, 30.0, 50.0, 60.0]);
+        // At first Name takes the rest.
+        assert_eq!(max(fit_columns(None, 700.0, 8.0)), [370.0, 55.0, 125.0, 125.0]);
+    }
 }

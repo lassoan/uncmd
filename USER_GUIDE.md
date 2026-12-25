@@ -65,8 +65,8 @@ the list).
 
 Moving around
 
-- Arrows, PgUp / PgDn, Home / End: move the cursor (with Shift: mark the
-  items while moving).
+- Arrows, PgUp / PgDn, Home / End: move the cursor (with Shift: mark or
+  unmark the items while moving).
 - Enter or Ctrl+PgDn: open the folder or archive under the cursor. Enter
   opens files with the system's default program.
 - Ctrl+PgDn on an Office, OpenDocument, .jar, .epub... file: browse inside
@@ -93,10 +93,16 @@ Tabs, drives and favorites
 
 Marking items
 
-- Insert: mark the item and move down.
-- Space: mark the item. On a folder it also counts the folder's size (shown
-  in the Size column; for cloud folders also the part stored locally).
-- Ctrl+click / Shift+click: mark single items / a range.
+Marking an item that is already marked unmarks it. When several items are
+passed at once (Shift+PgDn, Shift+End...), the item under the cursor decides
+whether all of them are marked or unmarked; with Shift+click, the clicked one.
+
+- Insert: mark / unmark the item and move down.
+- Shift+arrows, PgUp / PgDn, Home / End: mark / unmark while moving.
+- Space: mark / unmark the item. On a folder it also counts the folder's
+  size (shown in the Size column; for cloud folders also the part stored
+  locally).
+- Ctrl+click / Shift+click: mark / unmark single items / a range.
 - Ctrl+A: mark all. Ctrl+Shift+A or Esc: unmark all. Ctrl+I: invert.
 - Alt+Shift+Enter: count the size of all folders in the panel.
 

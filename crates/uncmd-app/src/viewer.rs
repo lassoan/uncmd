@@ -106,7 +106,7 @@ impl Viewer {
     pub fn show(&mut self, ctx: &egui::Context) -> ViewerAction {
         let title = format!("{} - uncmd viewer", self.path.display());
         let name = self.name.clone();
-        let spec = viewport::Spec { id: &name, title: &title, size: egui::vec2(1000.0, 720.0), fit: false };
+        let spec = viewport::Spec { id: &name, title: &title, size: egui::vec2(1000.0, 720.0), fit: false, over: None };
         let shown = viewport::show(ctx, &spec, |ui| self.contents(ui));
         if shown.close {
             return ViewerAction::Close;

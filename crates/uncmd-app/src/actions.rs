@@ -150,7 +150,7 @@ pub const HOTKEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Moving around",
         &[
-            ("↑ ↓  PgUp PgDn  Home End", "Move the cursor (with Shift: mark while moving)"),
+            ("↑ ↓  PgUp PgDn  Home End", "Move the cursor (with Shift: mark / unmark while moving)"),
             ("← →", "Thumbnail view: previous / next item. Details view: edit the command line, all of it selected"),
             ("Enter", "Open the folder, archive (zip, tar) or file (with the system's default program)"),
             ("Ctrl+PgDn", "Open; also browses zip-based documents (.docx, .xlsx, .jar, .epub…) like an archive"),
@@ -177,6 +177,7 @@ pub const HOTKEYS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Space", "Mark / unmark; on a folder also count its size (shown in the Size column)"),
             ("Insert", "Mark / unmark and move down"),
+            ("Ctrl+click / Shift+click", "Mark / unmark an item / a range"),
             ("Alt+Shift+Enter", "Count the size of all folders"),
             ("Ctrl+A", "Mark all"),
             ("Ctrl+Shift+A, Esc", "Unmark all"),
