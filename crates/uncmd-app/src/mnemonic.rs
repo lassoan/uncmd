@@ -77,6 +77,21 @@ pub fn button_enabled(ui: &mut egui::Ui, enabled: bool, label: &str) -> Hit {
     Hit { response, key }
 }
 
+/// The dialog's default button, the one Enter presses: an ordinary button
+/// with a border in the selection color (as Windows and Qt mark it).
+pub fn default_button(ui: &mut egui::Ui, label: &str) -> Hit {
+    let response = ui.add(default_widget(ui, label));
+    let key = ui.is_enabled() && pressed(ui.ctx(), label);
+    Hit { response, key }
+}
+
+/// The look of [`default_button`], for a caller that handles the Alt+letter
+/// itself.
+pub fn default_widget(ui: &egui::Ui, label: &str) -> egui::Button<'static> {
+    let border = egui::Stroke::new(1.5, ui.visuals().selection.bg_fill);
+    egui::Button::new(text(ui, label)).stroke(border)
+}
+
 pub fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> Response {
     let mut r = ui.checkbox(value, text(ui, label));
     if ui.is_enabled() && pressed(ui.ctx(), label) {
@@ -105,24 +120,18 @@ pub fn field_label(ui: &mut egui::Ui, label: &str) -> bool {
 
 /// The label text, with the access key underlined while Alt is held.
 pub fn text(ui: &egui::Ui, label: &str) -> WidgetText {
-    styled(ui, label, TextStyle::Button, false)
+    styled(ui, label, TextStyle::Button, Color32::PLACEHOLDER)
 }
 
 /// Like `text`, in the small font (for `small_button`).
 pub fn small(ui: &egui::Ui, label: &str) -> WidgetText {
-    styled(ui, label, TextStyle::Small, false)
+    styled(ui, label, TextStyle::Small, Color32::PLACEHOLDER)
 }
 
-/// Like `text`, in the strong (highlighted) text color.
-pub fn strong(ui: &egui::Ui, label: &str) -> WidgetText {
-    styled(ui, label, TextStyle::Button, true)
-}
-
-fn styled(ui: &egui::Ui, label: &str, style: TextStyle, strong: bool) -> WidgetText {
+/// PLACEHOLDER `color`: the widget's own text color (dimmed when disabled).
+fn styled(ui: &egui::Ui, label: &str, style: TextStyle, color: Color32) -> WidgetText {
     let show = ui.input(|i| i.modifiers.alt) || std::env::var("UNCMD_MNEMONICS").is_ok_and(|v| v == "always");
     let font_id = style.resolve(ui.style());
-    // PLACEHOLDER: the widget's own text color (dimmed when disabled).
-    let color = if strong { ui.visuals().strong_text_color() } else { Color32::PLACEHOLDER };
     let plain = TextFormat { font_id, color, ..Default::default() };
     let underlined = TextFormat { underline: Stroke::new(1.0, color), ..plain.clone() };
     let mut job = LayoutJob::default();

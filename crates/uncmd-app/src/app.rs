@@ -1239,14 +1239,15 @@ impl UncmdApp {
                     // (One row high: the window fits its contents, which must not take all the height.)
                     let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
                     ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("  Close  ").clicked() {
+                        if mn::default_button(ui, "  Close  ").clicked() {
                             result = Some(true);
                         }
                         ui.weak("Changes apply immediately and are saved.");
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        if ui.button("OK").clicked() {
+                        // (Enter is OK.)
+                        if mn::default_button(ui, "OK").clicked() {
                             result = Some(true);
                         }
                         if !is_message && ui.button("Cancel").clicked() {
@@ -1752,7 +1753,8 @@ impl UncmdApp {
                         }
                     }
                     let label = if run.fresh { "Close (Enter)" } else { "Close" };
-                    if run.output.is_some() && ui.button(label).clicked() {
+                    let button = if run.fresh { mn::default_widget(ui, label) } else { egui::Button::new(label) };
+                    if run.output.is_some() && ui.add(button).clicked() {
                         close = Some(run.id);
                     }
                 });

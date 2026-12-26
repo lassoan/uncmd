@@ -446,7 +446,7 @@ impl FindWindow {
                             h.cancel();
                         }
                     }
-                } else if ui.button(mn::strong(ui, START)).on_hover_text("Enter or Alt+S").clicked() {
+                } else if ui.add(mn::default_widget(ui, START)).on_hover_text("Enter or Alt+S").clicked() {
                     self.start(ui.ctx());
                 }
             });
